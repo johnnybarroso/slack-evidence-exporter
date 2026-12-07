@@ -90,7 +90,7 @@ Choose the browser, open Slack, sign in manually, navigate to the target convers
 
 ## Development status
 
-Early working prototype. The UI, authenticated browser launch, currently-rendered DOM capture, best-effort bounded history scrolling, structured archive, PDF/PNG/JPG renderers, and hash manifest are implemented. Guaranteed full-history export, automatic discovery of all threads, desktop-client capture, packaged installer, and validation against real Slack workspaces remain outstanding.
+Early working prototype. The UI, authenticated browser launch, currently-rendered DOM capture, best-effort bounded history scrolling, structured archive, PDF/PNG/JPG renderers, and hash manifest are implemented. Guaranteed full-history export, automatic discovery of all threads, desktop-client capture, and validation against real Slack workspaces remain outstanding. A GitHub Actions workflow now attempts to produce a portable Windows GUI build as a downloadable workflow artifact; it is not yet a signed installer or a tested release.
 
 ## License
 
