@@ -1,17 +1,18 @@
-"""Launch a persistent, app-specific browser profile for manual Slack login.
+"""Launch a persistent app-specific browser profile and process capture commands.
 
-This is a session launcher only. It does not yet extract message data.
 The profile contains authentication cookies and must remain local/private.
+Users sign in manually; the application never reads or exports credentials.
 """
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Callable
+from queue import Empty, Queue
+from typing import Any, Callable
 
 from playwright.sync_api import Error as PlaywrightError
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Page, sync_playwright
 
 SUPPORTED_BROWSERS = {
     "Chrome": "chrome",
@@ -32,11 +33,15 @@ def browser_profile_root() -> Path:
     return root
 
 
-def run_browser_session(browser_name: str, should_stop: Callable[[], bool]) -> None:
-    """Open Slack in a persistent profile until the user closes it or stops.
-
-    Users sign in manually. No credentials are read by this application.
-    """
+def run_browser_session(
+    browser_name: str,
+    should_stop: Callable[[], bool],
+    *,
+    commands: Queue | None = None,
+    on_ready: Callable[[], None] | None = None,
+    command_handler: Callable[[Page, dict[str, Any]], None] | None = None,
+) -> None:
+    """Open Slack and keep Playwright actions inside this worker thread."""
     if browser_name not in SUPPORTED_BROWSERS:
         raise ValueError(f"Unsupported browser: {browser_name}")
 
@@ -49,7 +54,6 @@ def run_browser_session(browser_name: str, should_stop: Callable[[], bool]) -> N
             engine = playwright.firefox
             launch_options = {}
         else:
-            # Chrome and Edge are branded Chromium channels in Playwright.
             engine = playwright.chromium
             launch_options = {
                 "channel": channel,
@@ -69,13 +73,27 @@ def run_browser_session(browser_name: str, should_stop: Callable[[], bool]) -> N
             if not page.url.startswith("https://app.slack.com/"):
                 page.goto(SLACK_URL, wait_until="domcontentloaded", timeout=60_000)
 
+            if on_ready:
+                on_ready()
+
             while not should_stop():
-                pages = browser_context.pages
-                if not pages:
+                command = None
+                if commands is not None:
+                    try:
+                        command = commands.get(timeout=0.25)
+                    except Empty:
+                        pass
+
+                if command is not None and command_handler is not None:
+                    command_handler(page, command)
+
+                try:
+                    pages = browser_context.pages
+                    if not pages:
+                        break
+                    pages[0].wait_for_timeout(250)
+                except PlaywrightError:
+                    # Closing the browser window is a normal shutdown path.
                     break
-                pages[0].wait_for_timeout(500)
-        except PlaywrightError:
-            # Browser shutdown during manual use is an expected exit condition.
-            pass
         finally:
             browser_context.close()
