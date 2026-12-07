@@ -9,7 +9,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      # Explicit branch checkout avoids stale/nonexistent event SHAs in workflow_dispatch reruns.
+      # Repository uses SHA-256 object format; configure runner Git before checkout initializes its local repo.
+      - name: Configure Git SHA-256 object format
+        run: git config --global init.defaultObjectFormat sha256
       - uses: actions/checkout@v4
         with:
           ref: main
