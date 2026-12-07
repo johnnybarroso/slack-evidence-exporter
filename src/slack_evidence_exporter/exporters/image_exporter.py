@@ -1,0 +1,193 @@
+"""Paginated PNG/JPEG renderer for a normalized Slack conversation archive."""
+
+from __future__ import annotations
+
+import os
+import textwrap
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+from slack_evidence_exporter.domain.models import ConversationArchive, SlackMessage
+
+PAGE_WIDTH = 1600
+PAGE_HEIGHT = 2200
+MARGIN = 96
+CONTENT_WIDTH = PAGE_WIDTH - (2 * MARGIN)
+BOTTOM_LIMIT = PAGE_HEIGHT - 120
+
+
+def _font_paths() -> tuple[Path, Path]:
+    windir = os.environ.get("WINDIR")
+    if windir:
+        fonts = Path(windir) / "Fonts"
+        regular, bold = fonts / "segoeui.ttf", fonts / "segoeuib.ttf"
+        if regular.is_file() and bold.is_file():
+            return regular, bold
+
+    regular = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    bold = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+    return regular, bold
+
+
+def _load_font(size: int, bold: bool = False) -> ImageFont.ImageFont:
+    regular_path, bold_path = _font_paths()
+    candidate = bold_path if bold else regular_path
+    if candidate.is_file():
+        return ImageFont.truetype(str(candidate), size=size)
+    return ImageFont.load_default()
+
+
+def _wrap_text(text: str, font: ImageFont.ImageFont, max_width: int) -> list[str]:
+    """Wrap paragraphs by measured pixel width and preserve blank lines."""
+    result: list[str] = []
+    for paragraph in (text or "[Empty message]").splitlines() or ["[Empty message]"]:
+        if not paragraph:
+            result.append("")
+            continue
+        words = paragraph.split(" ")
+        line = ""
+        for word in words:
+            candidate = word if not line else f"{line} {word}"
+            if font.getlength(candidate) <= max_width:
+                line = candidate
+                continue
+            if line:
+                result.append(line)
+                line = ""
+            if font.getlength(word) <= max_width:
+                line = word
+            else:
+                fragment = ""
+                for char in word:
+                    if fragment and font.getlength(fragment + char) > max_width:
+                        result.append(fragment)
+                        fragment = char
+                    else:
+                        fragment += char
+                line = fragment
+        if line:
+            result.append(line)
+    return result or [""]
+
+
+def _new_page(archive: ConversationArchive, page_number: int,
+              title_font: ImageFont.ImageFont, meta_font: ImageFont.ImageFont):
+    image = Image.new("RGB", (PAGE_WIDTH, PAGE_HEIGHT), "#F3F4F6")
+    draw = ImageDraw.Draw(image)
+    draw.text((MARGIN, 58), "SLACK CONVERSATION EXPORT", font=title_font, fill="#202124")
+    draw.text(
+        (MARGIN, 108),
+        f"{archive.workspace_name}  /  #{archive.channel_name}  /  Page {page_number}",
+        font=meta_font,
+        fill="#5F6368",
+    )
+    draw.line((MARGIN, 150, PAGE_WIDTH - MARGIN, 150), fill="#DADCE0", width=2)
+    return image, draw, 180
+
+
+def _message_card(draw: ImageDraw.ImageDraw, message: SlackMessage, y: int,
+                  author_font: ImageFont.ImageFont, meta_font: ImageFont.ImageFont,
+                  body_font: ImageFont.ImageFont) -> int:
+    text_lines = _wrap_text(message.text, body_font, CONTENT_WIDTH - 72)
+    line_height = 34
+    header_height = 38
+    metadata_height = 30
+    body_height = max(line_height, len(text_lines) * line_height)
+    attachment_height = 30 if message.attachments else 0
+    card_height = 34 + header_height + metadata_height + 16 + body_height + attachment_height + 30
+    x1, x2 = MARGIN, PAGE_WIDTH - MARGIN
+    y2 = y + card_height
+
+    draw.rounded_rectangle(
+        (x1, y, x2, y2),
+        radius=18,
+        fill="#FFFFFF",
+        outline="#DADCE0",
+        width=2,
+    )
+    if message.is_thread_reply:
+        draw.rounded_rectangle((x1, y, x1 + 10, y2), radius=5, fill="#9AA0A6")
+
+    left = x1 + 34
+    current_y = y + 26
+    draw.text(
+        (left, current_y),
+        f"{message.author_name}  ·  {message.timestamp}",
+        font=author_font,
+        fill="#202124",
+    )
+    current_y += header_height
+
+    info = f"Message ID: {message.message_id}"
+    if message.is_thread_reply:
+        info += f"  ·  Reply to: {message.thread_ts}"
+    draw.text((left, current_y), info, font=meta_font, fill="#5F6368")
+    current_y += metadata_height + 12
+
+    for line in text_lines:
+        draw.text((left, current_y), line, font=body_font, fill="#202124")
+        current_y += line_height
+
+    if message.attachments:
+        draw.text(
+            (left, current_y + 5),
+            f"Attachments recorded: {len(message.attachments)}",
+            font=meta_font,
+            fill="#5F6368",
+        )
+    return y2 + 24
+
+
+def export_images(
+    archive: ConversationArchive,
+    destination_dir: str | Path,
+    image_format: str = "PNG",
+    base_name: str = "slack-conversation",
+) -> list[Path]:
+    """Render the entire archive to one or more numbered PNG/JPEG pages."""
+    normalized_format = image_format.upper()
+    if normalized_format not in {"PNG", "JPG", "JPEG"}:
+        raise ValueError("image_format must be PNG, JPG, or JPEG")
+
+    extension = "jpg" if normalized_format in {"JPG", "JPEG"} else "png"
+    pil_format = "JPEG" if extension == "jpg" else "PNG"
+    output_dir = Path(destination_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    title_font = _load_font(38, bold=True)
+    author_font = _load_font(25, bold=True)
+    meta_font = _load_font(19)
+    body_font = _load_font(23)
+
+    pages: list[Image.Image] = []
+    page_number = 1
+    image, draw, cursor_y = _new_page(archive, page_number, title_font, meta_font)
+    for message in archive.chronological_messages():
+        lines = _wrap_text(message.text, body_font, CONTENT_WIDTH - 72)
+        line_height = 34
+        card_height = 34 + 38 + 30 + 16 + max(line_height, len(lines) * line_height)
+        if message.attachments:
+            card_height += 30
+        card_height += 30
+        if cursor_y + card_height > BOTTOM_LIMIT:
+            pages.append(image)
+            page_number += 1
+            image, draw, cursor_y = _new_page(
+                archive, page_number, title_font, meta_font
+            )
+
+        cursor_y = _message_card(
+            draw, message, cursor_y, author_font, meta_font, body_font
+        )
+
+    pages.append(image)
+    paths: list[Path] = []
+    for index, page in enumerate(pages, start=1):
+        path = output_dir / f"{base_name}-{index:03d}.{extension}"
+        if pil_format == "JPEG":
+            page.save(path, format=pil_format, quality=95, optimize=True)
+        else:
+            page.save(path, format=pil_format, optimize=True)
+        paths.append(path)
+    return paths
