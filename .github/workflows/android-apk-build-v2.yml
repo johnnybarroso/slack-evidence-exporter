@@ -5,6 +5,7 @@ on:
     paths:
       - "android/**"
       - ".github/workflows/build-android.yml"
+      - ".github/workflows/android-apk-build-v2.yml"
 permissions:
   contents: read
 
