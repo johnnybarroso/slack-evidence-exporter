@@ -1,0 +1,19 @@
+"""Desktop application entry point."""
+
+from __future__ import annotations
+
+import sys
+
+from PySide6.QtWidgets import QApplication
+
+from slack_evidence_exporter.ui.main_window import MainWindow
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    app.setApplicationName("Slack Evidence Exporter")
+    app.setOrganizationName("SlackEvidenceExporter")
+
+    window = MainWindow()
+    window.show()
+    return app.exec()
