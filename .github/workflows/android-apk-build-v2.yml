@@ -2,10 +2,8 @@ name: Android APK Build - Fresh Workflow Registration
 on:
   workflow_dispatch:
   push:
-    paths:
-      - "android/**"
-      - ".github/workflows/build-android.yml"
-      - ".github/workflows/android-apk-build-v2.yml"
+    branches:
+      - main
 permissions:
   contents: read
 
