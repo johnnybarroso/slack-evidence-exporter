@@ -51,3 +51,24 @@ def test_image_export_accepts_jpg(tmp_path):
     assert len(outputs) == 1
     assert outputs[0].suffix == ".jpg"
     assert outputs[0].read_bytes().startswith(b"\xff\xd8")
+
+def test_very_long_message_is_split_across_image_pages(tmp_path):
+    archive = ConversationArchive(
+        workspace_name="Example",
+        channel_id="C123",
+        channel_name="evidence-test",
+        captured_at="2026-01-01T11:00:00+00:00",
+        messages=[
+            SlackMessage(
+                message_id="200.0",
+                timestamp="2026-01-01T10:00:00+00:00",
+                author_name="Example User",
+                text="This is a long evidence message. " * 2200,
+                channel_id="C123",
+                channel_name="evidence-test",
+            )
+        ],
+    )
+    outputs = export_images(archive, tmp_path, image_format="PNG", base_name="long")
+    assert len(outputs) >= 2
+    assert all(path.is_file() and path.stat().st_size > 0 for path in outputs)
