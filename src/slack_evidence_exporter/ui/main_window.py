@@ -1,11 +1,18 @@
-"""Initial PySide6 window for configuring a Slack capture session."""
+"""Initial PySide6 window for capturing and exporting the active Slack view."""
 
 from __future__ import annotations
+
+import re
+from datetime import datetime
+from pathlib import Path
+from queue import Queue
+from typing import Any
 
 from PySide6.QtCore import QDate, QThread, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDateEdit,
+    QFileDialog,
     QFormLayout,
     QGroupBox,
     QLabel,
@@ -18,22 +25,111 @@ from PySide6.QtWidgets import (
 )
 
 from slack_evidence_exporter.capture.browser_session import run_browser_session
+from slack_evidence_exporter.capture.dom_extractor import capture_visible_conversation
+from slack_evidence_exporter.exporters.image_exporter import export_images
+from slack_evidence_exporter.exporters.json_exporter import export_json
+from slack_evidence_exporter.exporters.pdf_exporter import export_pdf
+from slack_evidence_exporter.security.integrity import write_manifest
 
 
 class BrowserWorker(QThread):
-    """Keep Playwright's synchronous session off the Qt UI thread."""
+    """Own the Playwright session and all page access in a dedicated thread."""
 
     failed = Signal(str)
+    ready = Signal()
     finished_cleanly = Signal()
+    capture_completed = Signal(str, int)
+    capture_failed = Signal(str)
 
     def __init__(self, browser_name: str) -> None:
         super().__init__()
         self.browser_name = browser_name
+        self.commands: Queue[dict[str, Any]] = Queue()
+
+    def request_capture(self, command: dict[str, Any]) -> None:
+        self.commands.put(command)
+
+    def _handle_command(self, page, command: dict[str, Any]) -> None:
+        if command.get("type") != "capture_visible":
+            return
+
+        try:
+            archive = capture_visible_conversation(
+                page,
+                channel_hint=command.get("channel_hint", ""),
+                date_from=command.get("date_from"),
+                date_to=command.get("date_to"),
+                source_browser=self.browser_name,
+            )
+            if not archive.messages:
+                raise ValueError(
+                    "No Slack messages were found in the current page. "
+                    "Open the intended channel or thread and try again."
+                )
+
+            output_dir = Path(command["output_dir"])
+            output_dir.mkdir(parents=True, exist_ok=True)
+            safe_channel = re.sub(
+                r"[^a-zA-Z0-9_-]+",
+                "-",
+                archive.channel_name.strip().lower(),
+            ).strip("-") or "conversation"
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            base_name = f"slack-{safe_channel}-{stamp}"
+
+            generated_files = [
+                export_json(archive, output_dir / f"{base_name}.json")
+            ]
+            selected_format = command.get("format", "PDF")
+
+            if selected_format in {"PDF", "All formats"}:
+                generated_files.append(export_pdf(archive, output_dir / f"{base_name}.pdf"))
+
+            if selected_format in {"PNG", "All formats"}:
+                generated_files.extend(
+                    export_images(
+                        archive,
+                        output_dir / f"{base_name}-png",
+                        image_format="PNG",
+                        base_name=base_name,
+                    )
+                )
+
+            if selected_format in {"JPG", "All formats"}:
+                generated_files.extend(
+                    export_images(
+                        archive,
+                        output_dir / f"{base_name}-jpg",
+                        image_format="JPG",
+                        base_name=base_name,
+                    )
+                )
+
+            manifest_path = write_manifest(
+                generated_files,
+                output_dir / f"{base_name}-manifest.json",
+            )
+            warning_count = len(archive.warnings)
+            message = (
+                f"Export complete: {len(archive.messages)} messages, "
+                f"{warning_count} warning(s).\n"
+                f"Files saved in: {output_dir}\n"
+                f"Integrity manifest: {manifest_path.name}"
+            )
+            self.capture_completed.emit(message, len(archive.messages))
+        except Exception as exc:
+            self.capture_failed.emit(str(exc))
 
     def run(self) -> None:
         try:
-            run_browser_session(self.browser_name, self.isInterruptionRequested)
-        except Exception as exc:  # surfaced to the user instead of crashing Qt
+            run_browser_session(
+                self.browser_name,
+                self.isInterruptionRequested,
+                commands=self.commands,
+                on_ready=self.ready.emit,
+                command_handler=self._handle_command,
+            )
+        except Exception as exc:  # surfaced to the UI
             self.failed.emit(str(exc))
         finally:
             self.finished_cleanly.emit()
@@ -43,20 +139,20 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Slack Evidence Exporter")
-        self.setMinimumSize(760, 560)
+        self.setMinimumSize(780, 680)
         self.worker: BrowserWorker | None = None
 
         central = QWidget()
         layout = QVBoxLayout(central)
 
         intro = QLabel(
-            "Organize Slack conversation captures with chronological ordering, "
-            "thread context, and file-integrity records."
+            "Capture the messages currently rendered in an authenticated Slack "
+            "conversation and export a structured archive with visual copies."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        form_box = QGroupBox("Capture filters — configuration preview")
+        form_box = QGroupBox("Capture configuration")
         form = QFormLayout(form_box)
 
         self.browser = QComboBox()
@@ -65,7 +161,7 @@ class MainWindow(QMainWindow):
 
         self.channel = QLineEdit()
         self.channel.setPlaceholderText("Optional: channel name or Slack conversation URL")
-        form.addRow("Conversation", self.channel)
+        form.addRow("Conversation label", self.channel)
 
         self.date_from = QDateEdit()
         self.date_from.setCalendarPopup(True)
@@ -79,11 +175,20 @@ class MainWindow(QMainWindow):
         self.date_to.setDate(QDate.currentDate())
         form.addRow("To date", self.date_to)
 
+        self.output_format = QComboBox()
+        self.output_format.addItems(["PDF", "PNG", "JPG", "All formats"])
+        form.addRow("Visual export", self.output_format)
+
         layout.addWidget(form_box)
 
         self.launch_button = QPushButton("Open Slack for manual sign-in")
         self.launch_button.clicked.connect(self.open_slack)
         layout.addWidget(self.launch_button)
+
+        self.capture_button = QPushButton("Capture currently rendered messages")
+        self.capture_button.setEnabled(False)
+        self.capture_button.clicked.connect(self.capture_messages)
+        layout.addWidget(self.capture_button)
 
         self.stop_button = QPushButton("Close browser session")
         self.stop_button.setEnabled(False)
@@ -95,21 +200,21 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.status)
 
         privacy = QLabel(
-            "Privacy: the app uses a dedicated local browser profile. It stores "
-            "Slack sign-in cookies on this computer. Do not share that profile "
-            "or commit it to Git. This initial version opens Slack but does not "
-            "yet extract messages or export PDF/images."
+            "Privacy: Slack sign-in cookies are stored in a dedicated local browser "
+            "profile under your Windows user folder. Do not share that profile or "
+            "commit it to Git. Exports are written only to the folder you select."
         )
         privacy.setWordWrap(True)
         layout.addWidget(privacy)
 
-        roadmap = QLabel(
-            "Next implementation steps: conversation discovery, message history "
-            "capture, complete thread retrieval, chronological normalization, "
-            "then PDF/PNG/JPG rendering and SHA-256 manifests."
+        limitations = QLabel(
+            "Collection limitation: this build reads only message elements already "
+            "rendered in Slack. It does not automatically load the entire virtualized "
+            "history or open every thread. Open a thread panel to include its replies. "
+            "The export records warnings when thread replies or full history may be missing."
         )
-        roadmap.setWordWrap(True)
-        layout.addWidget(roadmap)
+        limitations.setWordWrap(True)
+        layout.addWidget(limitations)
 
         layout.addStretch(1)
         self.setCentralWidget(central)
@@ -117,6 +222,7 @@ class MainWindow(QMainWindow):
     def open_slack(self) -> None:
         if self.worker and self.worker.isRunning():
             return
+
         if self.date_from.date() > self.date_to.date():
             QMessageBox.warning(
                 self,
@@ -127,24 +233,79 @@ class MainWindow(QMainWindow):
 
         self.worker = BrowserWorker(self.browser.currentText())
         self.worker.failed.connect(self.show_browser_error)
+        self.worker.ready.connect(self.browser_ready)
         self.worker.finished_cleanly.connect(self.browser_finished)
+        self.worker.capture_completed.connect(self.capture_finished)
+        self.worker.capture_failed.connect(self.show_capture_error)
         self.worker.start()
 
         self.launch_button.setEnabled(False)
+        self.capture_button.setEnabled(False)
         self.stop_button.setEnabled(True)
         self.status.setText(
             f"Status: starting {self.browser.currentText()}. "
-            "Sign in to Slack manually in the opened browser."
+            "Sign in to Slack manually and navigate to the conversation."
         )
+
+    def browser_ready(self) -> None:
+        self.capture_button.setEnabled(True)
+        self.status.setText(
+            "Status: Slack is open. Navigate to the channel or open the thread "
+            "you want to capture, then use the capture button."
+        )
+
+    def capture_messages(self) -> None:
+        if not self.worker or not self.worker.isRunning():
+            return
+        if self.date_from.date() > self.date_to.date():
+            QMessageBox.warning(
+                self,
+                "Invalid date range",
+                "The start date must be earlier than or equal to the end date.",
+            )
+            return
+
+        output_dir = QFileDialog.getExistingDirectory(
+            self,
+            "Choose export folder",
+            str(Path.home() / "Documents"),
+        )
+        if not output_dir:
+            return
+
+        self.worker.request_capture(
+            {
+                "type": "capture_visible",
+                "channel_hint": self.channel.text().strip(),
+                "date_from": self.date_from.date().toString("yyyy-MM-dd"),
+                "date_to": self.date_to.date().toString("yyyy-MM-dd"),
+                "format": self.output_format.currentText(),
+                "output_dir": output_dir,
+            }
+        )
+        self.capture_button.setEnabled(False)
+        self.status.setText("Status: capturing rendered messages and generating files…")
+
+    def capture_finished(self, message: str, message_count: int) -> None:
+        self.capture_button.setEnabled(bool(self.worker and self.worker.isRunning()))
+        self.status.setText(f"Status: {message_count} messages exported.")
+        QMessageBox.information(self, "Export complete", message)
+
+    def show_capture_error(self, message: str) -> None:
+        self.capture_button.setEnabled(bool(self.worker and self.worker.isRunning()))
+        self.status.setText("Status: capture failed.")
+        QMessageBox.critical(self, "Capture failed", message)
 
     def stop_browser(self) -> None:
         if self.worker and self.worker.isRunning():
             self.worker.requestInterruption()
             self.status.setText("Status: closing browser session…")
+            self.capture_button.setEnabled(False)
             self.stop_button.setEnabled(False)
 
     def browser_finished(self) -> None:
         self.launch_button.setEnabled(True)
+        self.capture_button.setEnabled(False)
         self.stop_button.setEnabled(False)
         self.status.setText("Status: browser session closed.")
 
@@ -160,5 +321,5 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API name
         if self.worker and self.worker.isRunning():
             self.worker.requestInterruption()
-            self.worker.wait(5_000)
+            self.worker.wait(10_000)
         event.accept()
