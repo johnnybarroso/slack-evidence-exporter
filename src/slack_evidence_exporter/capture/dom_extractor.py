@@ -21,9 +21,26 @@ DOM_EXTRACT_SCRIPT = r"""
   const threadPanel =
     document.querySelector('.p-threads_flexpane') ||
     document.querySelector('[data-qa="threads_flexpane"]');
-  const containers = Array.from(
-    document.querySelectorAll('[data-qa="message_container"]')
-  );
+  // Slack DOM markup varies between desktop web builds and virtualized views.
+  // Gather message candidates from multiple known selectors and deduplicate nested wrappers.
+  const candidateSelectors = [
+    '[data-qa="message_container"]',
+    '[data-qa="virtual-list-item"] [data-qa="message_container"]',
+    '.c-message_kit__message',
+    '[data-qa="message"]'
+  ];
+  const seenContainers = new Set();
+  const containers = candidateSelectors.flatMap((selector) =>
+    Array.from(document.querySelectorAll(selector))
+  ).filter((el) => {
+    if (seenContainers.has(el)) return false;
+    seenContainers.add(el);
+    return !!(
+      el.querySelector('[data-qa="message_sender_name"], [data-qa="message_sender"]') ||
+      el.querySelector('[data-qa="message-text"], [data-qa="message_content"]') ||
+      el.querySelector('a.c-timestamp[data-ts]')
+    );
+  });
   const pathParts = window.location.pathname.split('/').filter(Boolean);
   const channelId =
     pathParts.find((part) => /^[CDG][A-Z0-9]{8,}$/.test(part)) || '';
@@ -51,9 +68,10 @@ DOM_EXTRACT_SCRIPT = r"""
   const messages = [];
 
   for (const el of containers) {
-    const senderButton = el.querySelector('[data-qa="message_sender_name"]');
-    const senderNode = senderButton ||
-      el.querySelector('[data-qa="message_sender"]');
+    const senderButton = el.querySelector('[data-qa="message_sender_name"]') ||
+      el.querySelector('[data-qa="message_sender"]') ||
+      el.querySelector('.c-message__sender_button, .c-message__sender');
+    const senderNode = senderButton;
     const sender = senderNode?.innerText?.trim() || '';
 
     const timestampLink = el.querySelector('a.c-timestamp[data-ts]') ||
@@ -67,7 +85,9 @@ DOM_EXTRACT_SCRIPT = r"""
     }
 
     const textNode = el.querySelector('[data-qa="message-text"]') ||
-      el.querySelector('[data-qa="message_content"]');
+      el.querySelector('[data-qa="message_content"]') ||
+      el.querySelector('.c-message__body, .c-message_kit__text') ||
+      el.querySelector('[class*="message__content"]');
     const text = textNode?.innerText ?? '';
 
     const isRoot = el.classList.contains('c-message_kit__thread_message--root');
@@ -125,6 +145,9 @@ DOM_EXTRACT_SCRIPT = r"""
   }
 
   return {
+    page_title: document.title,
+    page_text_hint: (document.body?.innerText || '').slice(0, 1200),
+    candidate_count: containers.length,
     url: window.location.href,
     workspace_name: workspaceName || 'Unknown workspace',
     channel_id: channelId,
