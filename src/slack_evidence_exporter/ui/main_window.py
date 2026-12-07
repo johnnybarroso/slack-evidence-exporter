@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from slack_evidence_exporter.capture.browser_session import run_browser_session
 from slack_evidence_exporter.capture.dom_extractor import capture_visible_conversation
 from slack_evidence_exporter.capture.history_traversal import capture_channel_history
+from slack_evidence_exporter.capture.desktop_uia import capture_slack_desktop
 from slack_evidence_exporter.exporters.image_exporter import export_images
 from slack_evidence_exporter.exporters.json_exporter import export_json
 from slack_evidence_exporter.exporters.pdf_exporter import export_pdf
@@ -169,8 +170,8 @@ class MainWindow(QMainWindow):
         layout = QVBoxLayout(central)
 
         intro = QLabel(
-            "Capture the messages currently rendered in an authenticated Slack "
-            "conversation and export a structured archive with visual copies."
+            "Capture Slack Web messages or the native Slack Desktop window and export "
+            "a structured archive with visual copies. Desktop UI Automation is best effort."
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -211,6 +212,10 @@ class MainWindow(QMainWindow):
 
         layout.addWidget(form_box)
 
+        self.desktop_capture_button = QPushButton("Capture Slack Desktop (native Windows app)")
+        self.desktop_capture_button.clicked.connect(self.capture_desktop)
+        layout.addWidget(self.desktop_capture_button)
+
         self.launch_button = QPushButton("Open Slack for manual sign-in")
         self.launch_button.clicked.connect(self.open_slack)
         layout.addWidget(self.launch_button)
@@ -241,13 +246,34 @@ class MainWindow(QMainWindow):
             "History mode scrolls upward and collects message elements as Slack renders "
             "them. It is best-effort and cannot guarantee completeness; it does not "
             "automatically open every thread. Open a thread pane before capture to collect "
-            "its visible replies. Export warnings identify possible omissions."
+            "its visible replies. Native Slack Desktop capture uses Windows UI Automation "
+            "and a direct screenshot; accessible text may be incomplete and is not a full history."
         )
         limitations.setWordWrap(True)
         layout.addWidget(limitations)
 
         layout.addStretch(1)
         self.setCentralWidget(central)
+
+    def capture_desktop(self) -> None:
+        output_dir = QFileDialog.getExistingDirectory(
+            self, "Choose desktop capture folder", str(Path.home() / "Documents")
+        )
+        if not output_dir:
+            return
+        try:
+            screenshot, text_file, count = capture_slack_desktop(output_dir)
+            QMessageBox.information(
+                self,
+                "Slack Desktop capture complete",
+                f"Captured native Slack window.\nAccessible text elements: {count}\n\n"
+                f"Screenshot: {screenshot.name}\nUI Automation text: {text_file.name}\n\n"
+                "This is a best-effort visible-window capture, not a complete channel history."
+            )
+            self.status.setText("Status: Slack Desktop window captured (best effort).")
+        except Exception as exc:
+            QMessageBox.critical(self, "Slack Desktop capture failed", str(exc))
+            self.status.setText("Status: native desktop capture failed.")
 
     def open_slack(self) -> None:
         if self.worker and self.worker.isRunning():
