@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import date
-from pathlib import Path
-
 from PySide6.QtCore import QDate, QThread, Signal
 from PySide6.QtWidgets import (
     QComboBox,
@@ -59,7 +56,7 @@ class MainWindow(QMainWindow):
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        form_box = QGroupBox("Capture configuration")
+        form_box = QGroupBox("Capture filters — configuration preview")
         form = QFormLayout(form_box)
 
         self.browser = QComboBox()
@@ -120,6 +117,13 @@ class MainWindow(QMainWindow):
     def open_slack(self) -> None:
         if self.worker and self.worker.isRunning():
             return
+        if self.date_from.date() > self.date_to.date():
+            QMessageBox.warning(
+                self,
+                "Invalid date range",
+                "The start date must be earlier than or equal to the end date.",
+            )
+            return
 
         self.worker = BrowserWorker(self.browser.currentText())
         self.worker.failed.connect(self.show_browser_error)
@@ -150,7 +154,7 @@ class MainWindow(QMainWindow):
             self,
             "Browser startup error",
             f"Could not start the selected browser.\n\n{message}\n\n"
-            "For Firefox, run: playwright install firefox",
+            "Install Playwright browser binaries with: playwright install",
         )
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API name
