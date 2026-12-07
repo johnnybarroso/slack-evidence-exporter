@@ -13,12 +13,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import (
-    HRFlowable,
-    Paragraph,
-    SimpleDocTemplate,
-    Spacer,
-)
+from reportlab.platypus import HRFlowable, Paragraph, SimpleDocTemplate, Spacer
 
 from slack_evidence_exporter.domain.models import ConversationArchive, SlackMessage
 
@@ -35,13 +30,11 @@ def _register_unicode_fonts() -> tuple[str, str]:
                 (fonts / "arial.ttf", fonts / "arialbd.ttf"),
             ]
         )
-    candidates.extend(
-        [
-            (
-                Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
-                Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
-            )
-        ]
+    candidates.append(
+        (
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        )
     )
 
     for regular, bold in candidates:
@@ -49,12 +42,22 @@ def _register_unicode_fonts() -> tuple[str, str]:
             if "SEERegular" not in pdfmetrics.getRegisteredFontNames():
                 pdfmetrics.registerFont(TTFont("SEERegular", str(regular)))
                 pdfmetrics.registerFont(TTFont("SEEBold", str(bold)))
+                pdfmetrics.registerFontFamily(
+                    "SEERegular",
+                    normal="SEERegular",
+                    bold="SEEBold",
+                    italic="SEERegular",
+                    boldItalic="SEEBold",
+                )
             return "SEERegular", "SEEBold"
     return "Helvetica", "Helvetica-Bold"
 
 
-def _message_flowables(message: SlackMessage, body_style: ParagraphStyle,
-                       meta_style: ParagraphStyle) -> list[object]:
+def _message_flowables(
+    message: SlackMessage,
+    body_style: ParagraphStyle,
+    meta_style: ParagraphStyle,
+) -> list[object]:
     author = escape(message.author_name)
     timestamp = escape(message.timestamp)
     message_id = escape(message.message_id)
@@ -140,9 +143,11 @@ def export_pdf(archive: ConversationArchive, destination: str | Path) -> Path:
         story.append(Spacer(1, 4))
         story.append(Paragraph("<b>Capture warnings</b>", body_style))
         for warning in archive.warnings:
-            story.append(Paragraph(f"• {escape(warning)}", meta_style))
+            story.append(Paragraph(f"- {escape(warning)}", meta_style))
 
-    story.extend([Spacer(1, 8), HRFlowable(width="100%", color=colors.HexColor("#DADCE0"))])
+    story.extend(
+        [Spacer(1, 8), HRFlowable(width="100%", color=colors.HexColor("#DADCE0"))]
+    )
     for index, message in enumerate(archive.chronological_messages(), start=1):
         if message.is_thread_reply:
             story.append(Paragraph("Thread reply", meta_style))
