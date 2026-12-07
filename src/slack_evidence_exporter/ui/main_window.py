@@ -77,9 +77,23 @@ class BrowserWorker(QThread):
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             base_name = f"slack-{safe_channel}-{stamp}"
 
-            generated_files = [
+            screenshot_path = output_dir / f"{base_name}-source-screen.png"
+            try:
+                page.screenshot(path=str(screenshot_path), full_page=False)
+                generated_files = [screenshot_path]
+                archive.warnings.append(
+                    "The source-screen PNG is a direct screenshot of the visible browser "
+                    "viewport only. PDF/PNG/JPG transcript files are reconstructed layouts."
+                )
+            except Exception as exc:
+                generated_files = []
+                archive.warnings.append(
+                    f"The direct browser viewport screenshot could not be saved: {exc}"
+                )
+
+            generated_files.append(
                 export_json(archive, output_dir / f"{base_name}.json")
-            ]
+            )
             selected_format = command.get("format", "PDF")
 
             if selected_format in {"PDF", "All formats"}:
