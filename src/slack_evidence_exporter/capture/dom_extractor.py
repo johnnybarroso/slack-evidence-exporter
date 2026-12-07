@@ -201,13 +201,13 @@ def normalize_dom_records(
             author_name = "(author not exposed in Slack view)"
             warnings.append(f"Author name was not exposed for message {message_id}.")
 
-        thread_ts = record.get("thread_ts")
-        if not thread_ts and record.get("is_root"):
-            thread_ts = message_id
         try:
             reply_count = max(0, int(record.get("reply_count") or 0))
         except (ValueError, TypeError):
             reply_count = 0
+        thread_ts = record.get("thread_ts")
+        if not thread_ts and (record.get("is_root") or reply_count > 0):
+            thread_ts = message_id
 
         message = SlackMessage(
             message_id=message_id,
