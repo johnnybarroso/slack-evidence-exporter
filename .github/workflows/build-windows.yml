@@ -13,8 +13,13 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Download source snapshot
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri 'https://api.github.com/repos/johnnybarroso/slack-evidence-exporter/zipball/main' -OutFile source.zip
+          Expand-Archive source.zip -DestinationPath source
+          $folder = Get-ChildItem source -Directory | Select-Object -First 1
+          Copy-Item "$($folder.FullName)\\*" . -Recurse -Force
 
       - name: Set up Python
         uses: actions/setup-python@v5
