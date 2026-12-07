@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from slack_evidence_exporter.capture.browser_session import run_browser_session
 from slack_evidence_exporter.capture.dom_extractor import capture_visible_conversation
+from slack_evidence_exporter.capture.history_traversal import capture_channel_history
 from slack_evidence_exporter.exporters.image_exporter import export_images
 from slack_evidence_exporter.exporters.json_exporter import export_json
 from slack_evidence_exporter.exporters.pdf_exporter import export_pdf
@@ -50,11 +51,13 @@ class BrowserWorker(QThread):
         self.commands.put(command)
 
     def _handle_command(self, page, command: dict[str, Any]) -> None:
-        if command.get("type") != "capture_visible":
+        capture_type = command.get("type")
+        if capture_type not in {"capture_visible", "capture_history"}:
             return
 
         try:
-            archive = capture_visible_conversation(
+            capture_function = capture_channel_history if capture_type == "capture_history" else capture_visible_conversation
+            archive = capture_function(
                 page,
                 channel_hint=command.get("channel_hint", ""),
                 date_from=command.get("date_from"),
@@ -189,6 +192,13 @@ class MainWindow(QMainWindow):
         self.date_to.setDate(QDate.currentDate())
         form.addRow("To date", self.date_to)
 
+        self.capture_mode = QComboBox()
+        self.capture_mode.addItems([
+            "Currently rendered messages only",
+            "Scroll and collect channel history (best effort)",
+        ])
+        form.addRow("Capture mode", self.capture_mode)
+
         self.output_format = QComboBox()
         self.output_format.addItems(["PDF", "PNG", "JPG", "All formats"])
         form.addRow("Visual export", self.output_format)
@@ -222,10 +232,10 @@ class MainWindow(QMainWindow):
         layout.addWidget(privacy)
 
         limitations = QLabel(
-            "Collection limitation: this build reads only message elements already "
-            "rendered in Slack. It does not automatically load the entire virtualized "
-            "history or open every thread. Open a thread panel to include its replies. "
-            "The export records warnings when thread replies or full history may be missing."
+            "History mode scrolls upward and collects message elements as Slack renders "
+            "them. It is best-effort and cannot guarantee completeness; it does not "
+            "automatically open every thread. Open a thread pane before capture to collect "
+            "its visible replies. Export warnings identify possible omissions."
         )
         limitations.setWordWrap(True)
         layout.addWidget(limitations)
@@ -289,7 +299,11 @@ class MainWindow(QMainWindow):
 
         self.worker.request_capture(
             {
-                "type": "capture_visible",
+                "type": (
+                    "capture_history"
+                    if self.capture_mode.currentIndex() == 1
+                    else "capture_visible"
+                ),
                 "channel_hint": self.channel.text().strip(),
                 "date_from": self.date_from.date().toString("yyyy-MM-dd"),
                 "date_to": self.date_to.date().toString("yyyy-MM-dd"),
@@ -298,7 +312,8 @@ class MainWindow(QMainWindow):
             }
         )
         self.capture_button.setEnabled(False)
-        self.status.setText("Status: capturing rendered messages and generating files…")
+        mode_text = "scrolling through channel history" if self.capture_mode.currentIndex() == 1 else "capturing rendered messages"
+        self.status.setText(f"Status: {mode_text} and generating files…")
 
     def capture_finished(self, message: str, message_count: int) -> None:
         self.capture_button.setEnabled(bool(self.worker and self.worker.isRunning()))
