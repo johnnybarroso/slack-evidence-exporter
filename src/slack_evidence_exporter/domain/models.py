@@ -1,6 +1,5 @@
 """Typed models for normalized Slack conversation records.
 
-The models deliberately keep message text and metadata separate from rendering.
 Timestamps must be timezone-aware ISO-8601 values to avoid ambiguous exports.
 """
 
@@ -30,6 +29,7 @@ class SlackMessage:
     text: str
     channel_id: str
     channel_name: str
+    author_id: str | None = None
     permalink: str | None = None
     thread_ts: str | None = None
     reply_count: int = 0
