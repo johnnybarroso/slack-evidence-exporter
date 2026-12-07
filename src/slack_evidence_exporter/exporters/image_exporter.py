@@ -14,6 +14,7 @@ PAGE_HEIGHT = 2200
 MARGIN = 96
 CONTENT_WIDTH = PAGE_WIDTH - (2 * MARGIN)
 BOTTOM_LIMIT = PAGE_HEIGHT - 120
+LINE_HEIGHT = 34
 
 
 def _font_paths() -> tuple[Path, Path]:
@@ -119,21 +120,17 @@ def _new_page(
 def _message_card(
     draw: ImageDraw.ImageDraw,
     message: SlackMessage,
+    text_lines: list[str],
     y: int,
     author_font: ImageFont.ImageFont,
     meta_font: ImageFont.ImageFont,
     body_font: ImageFont.ImageFont,
+    continued: bool,
+    include_attachments: bool,
 ) -> int:
-    text_lines = _wrap_text(message.text, body_font, CONTENT_WIDTH - 72)
-    line_height = 34
-    header_height = 38
-    metadata_height = 30
-    body_height = max(line_height, len(text_lines) * line_height)
-    attachment_height = 30 if message.attachments else 0
-    card_height = (
-        34 + header_height + metadata_height + 16
-        + body_height + attachment_height + 30
-    )
+    body_height = max(LINE_HEIGHT, len(text_lines) * LINE_HEIGHT)
+    attachment_height = 30 if include_attachments and message.attachments else 0
+    card_height = 34 + 38 + 30 + 16 + body_height + attachment_height + 30
     x1, x2 = MARGIN, PAGE_WIDTH - MARGIN
     y2 = y + card_height
 
@@ -149,25 +146,23 @@ def _message_card(
 
     left = x1 + 34
     current_y = y + 26
-    draw.text(
-        (left, current_y),
-        f"{message.author_name}  ·  {message.timestamp}",
-        font=author_font,
-        fill="#202124",
-    )
-    current_y += header_height
+    author_label = f"{message.author_name}  ·  {message.timestamp}"
+    if continued:
+        author_label += "  (continued)"
+    draw.text((left, current_y), author_label, font=author_font, fill="#202124")
+    current_y += 38
 
     info = f"Message ID: {message.message_id}"
     if message.is_thread_reply:
         info += f"  ·  Reply to: {message.thread_ts}"
     draw.text((left, current_y), info, font=meta_font, fill="#5F6368")
-    current_y += metadata_height + 12
+    current_y += 42
 
     for line in text_lines:
         draw.text((left, current_y), line, font=body_font, fill="#202124")
-        current_y += line_height
+        current_y += LINE_HEIGHT
 
-    if message.attachments:
+    if include_attachments and message.attachments:
         draw.text(
             (left, current_y + 5),
             f"Attachments recorded: {len(message.attachments)}",
@@ -183,7 +178,11 @@ def export_images(
     image_format: str = "PNG",
     base_name: str = "slack-conversation",
 ) -> list[Path]:
-    """Render the entire archive to one or more numbered PNG/JPEG pages."""
+    """Render the entire archive to numbered PNG/JPEG pages.
+
+    Very long individual messages are continued onto subsequent pages. Each
+    continuation repeats the author, timestamp, message ID, and thread parent.
+    """
     normalized_format = image_format.upper()
     if normalized_format not in {"PNG", "JPG", "JPEG"}:
         raise ValueError("image_format must be PNG, JPG, or JPEG")
@@ -201,23 +200,51 @@ def export_images(
     pages: list[Image.Image] = []
     page_number = 1
     image, draw, cursor_y = _new_page(archive, page_number, title_font, meta_font)
+
     for message in archive.chronological_messages():
         lines = _wrap_text(message.text, body_font, CONTENT_WIDTH - 72)
-        line_height = 34
-        card_height = 34 + 38 + 30 + 16 + max(line_height, len(lines) * line_height)
-        if message.attachments:
-            card_height += 30
-        card_height += 30
-        if cursor_y + card_height > BOTTOM_LIMIT:
-            pages.append(image)
-            page_number += 1
-            image, draw, cursor_y = _new_page(
-                archive, page_number, title_font, meta_font
-            )
+        offset = 0
+        continued = False
 
-        cursor_y = _message_card(
-            draw, message, cursor_y, author_font, meta_font, body_font
-        )
+        while offset < len(lines):
+            available_height = BOTTOM_LIMIT - cursor_y
+            # Reserve card padding, metadata, footer spacing, and possible
+            # attachment metadata before deciding how many body lines fit.
+            minimum_overhead = 202
+            if available_height < minimum_overhead + LINE_HEIGHT:
+                pages.append(image)
+                page_number += 1
+                image, draw, cursor_y = _new_page(
+                    archive, page_number, title_font, meta_font
+                )
+                available_height = BOTTOM_LIMIT - cursor_y
+
+            maximum_lines = max(
+                1, (available_height - minimum_overhead) // LINE_HEIGHT
+            )
+            chunk = lines[offset : offset + maximum_lines]
+            offset += len(chunk)
+            is_last_chunk = offset >= len(lines)
+
+            cursor_y = _message_card(
+                draw=draw,
+                message=message,
+                text_lines=chunk,
+                y=cursor_y,
+                author_font=author_font,
+                meta_font=meta_font,
+                body_font=body_font,
+                continued=continued,
+                include_attachments=is_last_chunk,
+            )
+            continued = True
+
+            if not is_last_chunk:
+                pages.append(image)
+                page_number += 1
+                image, draw, cursor_y = _new_page(
+                    archive, page_number, title_font, meta_font
+                )
 
     pages.append(image)
     paths: list[Path] = []
