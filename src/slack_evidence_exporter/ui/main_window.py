@@ -66,8 +66,14 @@ class BrowserWorker(QThread):
             )
             if not archive.messages:
                 raise ValueError(
-                    "No Slack messages were found in the current page. "
-                    "Open the intended channel or thread and try again."
+                    "No Slack message elements were detected.\n\n"
+                    f"Page URL: {archive.source_url or '(not available)'}\n"
+                    f"Workspace: {archive.workspace_name}\n"
+                    f"Channel: {archive.channel_name}\n\n"
+                    "Check that Slack is signed in and the channel/thread is open "
+                    "in the browser session launched by this tool. If the page is "
+                    "visible but still fails, Slack may have changed its DOM markup; "
+                    "this diagnostic capture does not prove the conversation is empty."
                 )
 
             output_dir = Path(command["output_dir"])
