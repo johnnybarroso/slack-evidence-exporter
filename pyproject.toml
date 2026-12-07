@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "slack-evidence-exporter"
+version = "0.1.0"
+description = "A local-first Windows desktop tool for organizing Slack conversation captures."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary - no license granted yet" }
+dependencies = [
+  "PySide6>=6.7,<7",
+  "playwright>=1.48,<2",
+  "Pillow>=10.4,<12",
+  "reportlab>=4.2,<5",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3,<9",
+  "pytest-qt>=4.4,<5",
+  "ruff>=0.7,<1",
+]
+
+[project.scripts]
+slack-evidence-exporter = "slack_evidence_exporter.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/slack_evidence_exporter"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
