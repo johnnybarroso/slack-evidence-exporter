@@ -41,8 +41,8 @@ def test_normalize_dom_records_preserves_thread_relationship():
 
 
 def test_out_of_range_parent_is_kept_as_thread_context():
-    parent_ts = "1767225600.000000"
-    reply_ts = "1767312000.000000"
+    parent_ts = "1767268800.000000"
+    reply_ts = "1767355200.000000"
     dom_data = {
         "workspace_name": "Example",
         "channel_id": "C12345678",
