@@ -5,8 +5,12 @@ on:
     paths:
       - "android/**"
       - ".github/workflows/build-android.yml"
+permissions:
+  contents: read
+
 jobs:
   build:
+    timeout-minutes: 30
     runs-on: ubuntu-latest
     env:
       ANDROID_HOME: /home/runner/android-sdk
