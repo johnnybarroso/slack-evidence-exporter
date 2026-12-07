@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local browser profiles and authentication data
+.browser_profiles/
+browser_profiles/
+playwright/.auth/
+.storage/
+
+# Local app data and evidence exports
+exports/
+evidence/
+*.pdf
+*.png
+*.jpg
+*.jpeg
+*.jsonl
+!tests/fixtures/*.json
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
