@@ -23,8 +23,8 @@ class MainActivity : Activity() {
         addText("Capture text accessible in the Slack app and save a timestamped evidence record. This is a best-effort capture, not a complete channel export.")
         addButton("1. Enable capture accessibility service") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         addButton("2. Open Slack") {
-            val launch = packageManager.getLaunchIntentForPackage("com.slack")
-            if (launch != null) startActivity(launch) else addText("Slack app not found. Install Slack and try again.")
+            val launch = packageManager.getLaunchIntentForPackage("com.Slack")
+            if (launch != null) startActivity(launch) else addText("Slack app not found (package com.Slack). Install Slack and try again.")
         }
         addButton("3. Capture instructions") {
             addText("In Slack, navigate to the channel/conversation. Pull down Android notifications and tap 'Capture Slack now'.")
