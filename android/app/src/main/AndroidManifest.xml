@@ -2,7 +2,7 @@
     <queries>
         <package android:name="com.Slack" />
     </queries>
-    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="Slack Evidence Exporter" android:allowBackup="false">
+    <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="Slack Evidence Exporter" android:allowBackup="false" android:icon="@drawable/ic_launcher" android:roundIcon="@drawable/ic_launcher">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
