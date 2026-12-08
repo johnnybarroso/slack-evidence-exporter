@@ -1,5 +1,5 @@
 name: slack_evidence_exporter
- description: Cross-platform Slack evidence capture and export interface.
+description: Cross-platform Slack evidence capture and export interface.
 version: 0.1.0+1
 publish_to: none
 environment:
