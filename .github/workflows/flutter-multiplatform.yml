@@ -1,0 +1,42 @@
+name: Flutter Multiplatform Foundation CI
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'multiplatform/**'
+      - '.github/workflows/flutter-multiplatform.yml'
+permissions:
+  contents: read
+jobs:
+  validate-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Generate platform runners
+        working-directory: multiplatform
+        run: flutter create . --project-name slack_evidence_exporter --platforms android,web
+      - name: Resolve dependencies
+        working-directory: multiplatform
+        run: flutter pub get
+      - name: Analyze and test
+        working-directory: multiplatform
+        run: |
+          flutter analyze
+          flutter test
+      - name: Build Android APK
+        working-directory: multiplatform
+        run: flutter build apk --release
+      - name: Build Web
+        working-directory: multiplatform
+        run: flutter build web --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Flutter-Android-Web-Builds
+          path: |
+            multiplatform/build/app/outputs/flutter-apk/app-release.apk
+            multiplatform/build/web
+          retention-days: 14
